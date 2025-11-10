@@ -1,0 +1,282 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<title>Ärzte-Ziehung – Fahrdienste & Ordinationsdienste</title>
+<style>
+  body { font-family:"Segoe UI",Arial,sans-serif; margin:40px; background:#f4f7f6; color:#222; }
+  h1 { color:#007b55; margin-bottom:10px; }
+  h3 { margin-top:0; color:#007b55; }
+  .group-box { background:white; padding:15px; margin:15px 0; border-radius:10px; box-shadow:0 2px 6px rgba(0,0,0,0.1); }
+  .groups-container { display:flex; flex-wrap:wrap; gap:20px; }
+  .group { flex:1; min-width:280px; background:#e3f3ed; border-radius:8px; padding:10px; }
+  .group h3 { text-align:center; }
+  .arzt { background:white; padding:6px 8px; margin:5px 0; border-radius:6px; cursor:move; display:flex; justify-content:space-between; align-items:center; box-shadow:0 1px 2px rgba(0,0,0,0.15); flex-wrap:wrap; }
+  .arzt input[type="text"] { width:160px; font-size:14px; }
+  .arzt input[type="number"] { width:60px; }
+  button { padding:8px 14px; border:none; border-radius:6px; background:#007b55; color:white; cursor:pointer; margin:5px 8px 10px 0; box-shadow:0 2px 4px rgba(0,0,0,0.2); transition:0.2s; }
+  button:hover { background:#009966; transform:scale(1.03); }
+  #timestamp { margin-top:10px; font-style:italic; color:#555; }
+  table { border-collapse:collapse; width:100%; background:white; border-radius:10px; overflow:hidden; margin-top:15px; }
+  th,td { border:1px solid #eee; padding:8px 10px; text-align:left; }
+  th { background:#e3f3ed; color:#007b55; font-weight:bold; }
+  tr:nth-child(even){ background:#fafafa; }
+  .jahr { margin-top:30px; font-weight:bold; font-size:20px; color:#007b55; border-left:5px solid #007b55; padding-left:10px; }
+</style>
+
+<link rel="stylesheet" href="https://cdn.datatables.net/1.13.8/css/jquery.dataTables.min.css">
+<script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+<script src="https://cdn.datatables.net/1.13.8/js/jquery.dataTables.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/pdfmake.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.7/vfs_fonts.js"></script>
+</head>
+<body>
+
+<h1>Ärzte-Ziehung – Fahrdienste & Ordinationsdienste</h1>
+
+<div class="group-box">
+  <h3>Ärzteverwaltung</h3>
+  <div style="margin-bottom:10px;">
+    <input type="text" id="arztName" placeholder="Neuer Arztname">
+    <input type="number" id="arztStart" placeholder="Startjahr" min="2024" value="2026">
+    <button onclick="addArzt()">➕ Hinzufügen</button>
+    <button onclick="removeArzt()">➖ Entfernen</button>
+  </div>
+
+  <div class="groups-container">
+    <div id="gruppeOst" class="group" ondragover="allowDrop(event)" ondrop="drop(event,'Ost')">
+      <h3>Gruppe Ost</h3>
+    </div>
+    <div id="gruppeWest" class="group" ondragover="allowDrop(event)" ondrop="drop(event,'West')">
+      <h3>Gruppe West</h3>
+    </div>
+  </div>
+</div>
+
+<div class="group-box">
+  <h3>Aktionen</h3>
+  <label>Ziehungsjahr:</label>
+  <input type="number" id="ziehungsJahr" min="2024" max="2100" value="2026">
+  <button onclick="ziehen()">🎲 Ziehung starten</button>
+  <br>
+  <button onclick="downloadExcel()">📊 Excel</button>
+  <button onclick="downloadPDF()">📄 PDF</button>
+  <button onclick="downloadJSON()">💾 JSON speichern</button>
+  <input type="file" id="upload" accept=".json" style="display:none" onchange="uploadJSON(event)">
+  <button onclick="document.getElementById('upload').click()">JSON laden</button>
+  <button onclick="clearData()">Daten löschen</button>
+  <br>
+  <label><b>Ziehung löschen:</b></label>
+  <select id="jahrLoeschen"></select>
+  <button onclick="loescheZiehung()">❌ Jahr löschen</button>
+  <br><br>
+  <input type="text" id="suche" placeholder="Suche..." oninput="filtern()">
+  <div id="timestamp"></div>
+</div>
+
+<div id="ausgabe"></div>
+
+<script>
+// === Feiertage ===
+let FEIERTAGE_A=["01.Jän","06.Jän","Ostern So","Oster Mo","01.Mai","Christi Himmelfahrt","Pfingst So","Pfingst Mo","Fronleich","Maria Himmel","26.Okt","01.Nov","08.Dez","24.Dez","25.Dez","26.Dez","31.Dez"];
+let FEIERTAGE_B=["01.Jän","06.Jän","Oster Mo","01.Mai","Christi Himmelfahrt","Pfingst Mo","Fronleich","26.Okt","01.Nov","08.Dez","24.Dez","25.Dez","26.Dez","31.Dez"];
+let FEIERTAGE_C=["02.Jän","Karfreitag","Ostern So","Pfingst So","Maria Himmel","15.Aug","26.Okt","01.Nov","08.Dez","24.Dez","25.Dez","26.Dez","31.Dez"];
+
+// === Basisdaten mit Startjahr 2026 ===
+let gruppeOst=[
+  {name:"Regina/Voglsam Elke",gewicht:1.0,startJahr:2026},
+  {name:"Gruber Katharina",gewicht:1.0,startJahr:2026},
+  {name:"Himmelfreundpoitner Peter",gewicht:1.0,startJahr:2026},
+  {name:"Hofer Christoph",gewicht:1.0,startJahr:2026},
+  {name:"Linzner Lorenz",gewicht:1.0,startJahr:2026},
+  {name:"Mitterhauser Stephan",gewicht:1.0,startJahr:2026},
+  {name:"Sardest Nesihe",gewicht:1.0,startJahr:2026},
+  {name:"Schustereder Günther",gewicht:1.0,startJahr:2026},
+  {name:"Traunmüller-Wurm Christoph",gewicht:1.0,startJahr:2026}
+];
+let gruppeWest=[
+  {name:"Bocksleitner Christian",gewicht:1.0,startJahr:2026},
+  {name:"Bruckner Thomas",gewicht:1.0,startJahr:2026},
+  {name:"Gollner Martin",gewicht:1.0,startJahr:2026},
+  {name:"Lobmair & Breit",gewicht:1.0,startJahr:2026},
+  {name:"Nöhammer Peter",gewicht:1.0,startJahr:2026},
+  {name:"Noitz Sebastian",gewicht:1.0,startJahr:2026},
+  {name:"Orthofer/Gierlinger-Pfarrhofer",gewicht:1.0,startJahr:2026},
+  {name:"Ratzenböck/Stainer",gewicht:1.0,startJahr:2026},
+  {name:"Schiffkorn Martin",gewicht:1.0,startJahr:2026},
+  {name:"Steinmann Karin",gewicht:1.0,startJahr:2026}
+];
+
+let datenAlle=[],ziehungsDatum="",historieA={};
+
+function shuffle(a){return a.sort(()=>Math.random()-0.5);}
+function erweitereFeiertage(anz,basis){const f=[...basis];let i=65;while(f.length<anz)f.push("Feiertag "+String.fromCharCode(i++));return f;}
+
+// === Ziehung ===
+function ziehen(){
+  const jahr=parseInt(document.getElementById("ziehungsJahr").value);
+  if(!jahr)return alert("Bitte Jahr eingeben!");
+
+  let gespeicherte=JSON.parse(localStorage.getItem("diensteFortlaufend")||"{}");
+  datenAlle=gespeicherte.datenAlle||[];
+  historieA=gespeicherte.historieA||{};
+  ziehungsDatum=new Date().toLocaleString("de-AT");
+
+  if(datenAlle.some(d=>d.Jahr===jahr)&&!confirm(`Für ${jahr} existiert bereits eine Ziehung. Überschreiben?`))return;
+  datenAlle=datenAlle.filter(d=>d.Jahr!==jahr);
+
+  const alleAerzte=[...gruppeOst,...gruppeWest];
+  let feiertageA=shuffle(erweitereFeiertage(alleAerzte.length,FEIERTAGE_A));
+  let verwendeteA=new Set();
+
+  alleAerzte.forEach(arzt=>{
+    if(arzt.startJahr>jahr)return;
+    const gruppe=gruppeOst.find(a=>a.name===arzt.name)?"Ost":"West";
+    if(!historieA[arzt.name])historieA[arzt.name]=[];
+    let moeglich=feiertageA.filter(f=>!historieA[arzt.name].includes(f)&&!verwendeteA.has(f));
+    if(moeglich.length===0)moeglich=[`Extra-${historieA[arzt.name].length+1}`];
+    const A=moeglich[Math.floor(Math.random()*moeglich.length)];
+    historieA[arzt.name].push(A);
+    verwendeteA.add(A);
+    datenAlle.push({Jahr:jahr,Name:arzt.name,Gruppe:gruppe,Fahrdienste:A,Ordinationsdienste:""});
+  });
+
+  // === Ordinationsdienste ===
+  const zufallOst=shuffle([...FEIERTAGE_B]);
+  const zufallWest=shuffle([...FEIERTAGE_C]);
+  let idxO=0,idxW=0;
+
+  gruppeOst.forEach(arzt=>{
+    if(arzt.startJahr>jahr)return;
+    let anzahl=(arzt.gewicht<=1.0)?1:(arzt.gewicht<=1.5?2:(arzt.gewicht<2.0?3:4));
+    for(let i=0;i<anzahl;i++){
+      const f=zufallOst[idxO++%zufallOst.length];
+      const e=datenAlle.find(d=>d.Jahr===jahr&&d.Name===arzt.name);
+      if(e)e.Ordinationsdienste+=(e.Ordinationsdienste?", ":"")+f;
+    }
+  });
+  gruppeWest.forEach(arzt=>{
+    if(arzt.startJahr>jahr)return;
+    let anzahl=(arzt.gewicht<=1.0)?1:(arzt.gewicht<=1.5?2:(arzt.gewicht<2.0?3:4));
+    for(let i=0;i<anzahl;i++){
+      const f=zufallWest[idxW++%zufallWest.length];
+      const e=datenAlle.find(d=>d.Jahr===jahr&&d.Name===arzt.name);
+      if(e)e.Ordinationsdienste+=(e.Ordinationsdienste?", ":"")+f;
+    }
+  });
+
+  localStorage.setItem("diensteFortlaufend",JSON.stringify({datenAlle,historieA,gruppeOst,gruppeWest,ziehungsDatum}));
+  anzeigen(datenAlle);
+  aktualisiereJahrliste();
+  document.getElementById("timestamp").textContent="Zuletzt gezogen am: "+ziehungsDatum;
+}
+
+// === Jahr löschen mit Backup ===
+function aktualisiereJahrliste(){
+  const select=document.getElementById("jahrLoeschen");
+  if(!select)return;
+  const jahre=[...new Set(datenAlle.map(d=>d.Jahr))].sort((a,b)=>b-a);
+  select.innerHTML="";
+  jahre.forEach(j=>{
+    const opt=document.createElement("option");
+    opt.value=j;
+    opt.textContent=j;
+    select.appendChild(opt);
+  });
+}
+function downloadBackupJSON(jahr){
+  const datenJahr=datenAlle.filter(d=>d.Jahr===jahr);
+  const json=JSON.stringify({jahr,daten:datenJahr},null,2);
+  const blob=new Blob([json],{type:"application/json"});
+  const a=document.createElement("a");
+  a.href=URL.createObjectURL(blob);
+  a.download=`Ziehung_Backup_${jahr}.json`;
+  a.click();
+}
+function loescheZiehung(){
+  const jahr=parseInt(document.getElementById("jahrLoeschen").value);
+  if(!jahr)return alert("Bitte Jahr auswählen!");
+  if(!confirm(`Ziehung ${jahr} wirklich löschen? Backup wird erstellt.`))return;
+  downloadBackupJSON(jahr);
+  datenAlle=datenAlle.filter(d=>d.Jahr!==jahr);
+  historieA={};
+  datenAlle.forEach(d=>{if(!historieA[d.Name])historieA[d.Name]=[];historieA[d.Name].push(d.Fahrdienste);});
+  localStorage.setItem("diensteFortlaufend",JSON.stringify({datenAlle,historieA,gruppeOst,gruppeWest,ziehungsDatum}));
+  anzeigen(datenAlle);
+  aktualisiereJahrliste();
+  alert(`Ziehung ${jahr} gelöscht und Backup gespeichert.`);
+}
+
+// === Anzeige ===
+function anzeigen(daten){
+  let html="";
+  const gruppiert={};
+  daten.forEach(e=>{
+    if(!gruppiert[e.Jahr]) gruppiert[e.Jahr]=[];
+    gruppiert[e.Jahr].push(e);
+  });
+
+  // Neueste Jahre zuerst
+  const jahre=Object.keys(gruppiert).sort((a,b)=>b-a);
+
+  for(const jahr of jahre){
+    html+=`<div class='jahr'>${jahr}</div>
+    <table id='table_${jahr}' class='display'>
+    <thead><tr><th>Arzt</th><th>Gruppe</th><th>Fahrdienste</th><th>Ordinationsdienste</th></tr></thead><tbody>`;
+    gruppiert[jahr].forEach(e=>{
+      html+=`<tr><td>${e.Name}</td><td>${e.Gruppe}</td><td>${e.Fahrdienste}</td><td>${e.Ordinationsdienste}</td></tr>`;
+    });
+    html+="</tbody></table>";
+  }
+
+  document.getElementById("ausgabe").innerHTML=html;
+  jahre.forEach(jahr=>{
+    $(`#table_${jahr}`).DataTable({pageLength:100,lengthChange:false,language:{search:"Suchen:"}});
+  });
+}
+
+// === Verwaltung, Filter & Export ===
+function renderGroups(){
+  ["Ost","West"].forEach(gr=>{
+    const box=document.getElementById("gruppe"+gr);
+    const arr=(gr==="Ost"?gruppeOst:gruppeWest);
+    box.innerHTML="<h3>Gruppe "+gr+"</h3>";
+    arr.forEach((arzt,i)=>{
+      const div=document.createElement("div");
+      div.className="arzt";
+      div.draggable=true;
+      div.ondragstart=(e)=>drag(e,gr,i);
+      div.innerHTML=`<input type='text' value='${arzt.name}' onchange='renameArzt("${gr}",${i},this.value)'/>
+        <div><label>Gew: <input type='number' min='1' max='2' step='0.1' value='${arzt.gewicht}' onchange='updateGewicht("${gr}",${i},this.value)'></label>
+        <label>Start: <input type='number' min='2024' step='1' value='${arzt.startJahr}' onchange='updateStart("${gr}",${i},this.value)'></label></div>`;
+      box.appendChild(div);
+    });
+  });
+}
+function renameArzt(gr,i,neu){
+  const arr=(gr==="Ost"?gruppeOst:gruppeWest);
+  const alt=arr[i].name;
+  arr[i].name=neu.trim();
+  if(historieA[alt]){historieA[neu]=historieA[alt];delete historieA[alt];}
+  datenAlle.forEach(d=>{if(d.Name===alt)d.Name=neu;});
+  localStorage.setItem("diensteFortlaufend",JSON.stringify({datenAlle,historieA,gruppeOst,gruppeWest,ziehungsDatum}));
+}
+let draggedItem=null;
+function drag(e,gruppe,i){draggedItem={gruppe,i};}
+function allowDrop(e){e.preventDefault();}
+function drop(e,ziel){e.preventDefault();if(!draggedItem)return;const src=(draggedItem.gruppe==="Ost"?gruppeOst:gruppeWest);const dst=(ziel==="Ost"?gruppeOst:gruppeWest);const item=src.splice(draggedItem.i,1)[0];dst.push(item);draggedItem=null;renderGroups();}
+function updateGewicht(gr,i,v){const arr=(gr==="Ost"?gruppeOst:gruppeWest);arr[i].gewicht=parseFloat(v);}
+function updateStart(gr,i,v){const arr=(gr==="Ost"?gruppeOst:gruppeWest);arr[i].startJahr=parseInt(v);}
+function addArzt(){const name=document.getElementById("arztName").value.trim();const start=parseInt(document.getElementById("arztStart").value);if(!name)return alert("Bitte Namen eingeben.");if([...gruppeOst,...gruppeWest].some(a=>a.name.toLowerCase()===name.toLowerCase()))return alert("Arzt existiert.");gruppeOst.push({name,gewicht:1.0,startJahr:start||2026});renderGroups();}
+function removeArzt(){const name=document.getElementById("arztName").value.trim();gruppeOst=gruppeOst.filter(a=>a.name.toLowerCase()!==name.toLowerCase());gruppeWest=gruppeWest.filter(a=>a.name.toLowerCase()!==name.toLowerCase());renderGroups();}
+function filtern(){const s=document.getElementById("suche").value.toLowerCase();anzeigen(datenAlle.filter(e=>e.Name.toLowerCase().includes(s)||e.Jahr.toString().includes(s)));}
+function downloadExcel(){if(!datenAlle.length)return alert("Bitte zuerst ziehen.");const wb=XLSX.utils.book_new();const ws=XLSX.utils.json_to_sheet(datenAlle);XLSX.utils.book_append_sheet(wb,ws,"Dienste");XLSX.writeFile(wb,"Aerzte_Dienste.xlsx");}
+function downloadPDF(){if(!datenAlle.length)return alert("Bitte zuerst ziehen.");const grouped={};datenAlle.forEach(d=>{if(!grouped[d.Jahr])grouped[d.Jahr]=[];grouped[d.Jahr].push(d);});const content=[{text:"Ärzte-Ziehung – Fahrdienste & Ordinationsdienste",style:"header"}];for(const jahr in grouped){content.push({text:"\nJahr "+jahr,style:"subheader"});const body=[["Arzt","Gruppe","Fahrdienste","Ordinationsdienste"]];grouped[jahr].forEach(d=>body.push([d.Name,d.Gruppe,d.Fahrdienste,d.Ordinationsdienste]));content.push({table:{headerRows:1,widths:["*","auto","auto","auto"],body},layout:"lightHorizontalLines"});}pdfMake.createPdf({pageOrientation:"landscape",content,styles:{header:{fontSize:16,bold:true,color:"#007b55"},subheader:{fontSize:13,bold:true,color:"#444"}}}).download("Aerzte_Dienste.pdf");}
+function downloadJSON(){const blob=new Blob([JSON.stringify({datenAlle,historieA,gruppeOst,gruppeWest,ziehungsDatum},null,2)],{type:"application/json"});const a=document.createElement("a");a.href=URL.createObjectURL(blob);a.download="Aerzte_Dienste.json";a.click();}
+function uploadJSON(e){const f=e.target.files[0];if(!f)return;const r=new FileReader();r.onload=x=>{const p=JSON.parse(x.target.result);datenAlle=p.datenAlle;historieA=p.historieA||{};ziehungsDatum=p.ziehungsDatum;gruppeOst=p.gruppeOst;gruppeWest=p.gruppeWest;renderGroups();anzeigen(datenAlle);aktualisiereJahrliste();document.getElementById("timestamp").textContent="Geladen: "+ziehungsDatum;};r.readAsText(f);}
+function clearData(){localStorage.removeItem("diensteFortlaufend");datenAlle=[];historieA={};document.getElementById("ausgabe").innerHTML="<i>Gelöscht</i>";aktualisiereJahrliste();}
+window.onload=()=>{renderGroups();const gespeicherte=localStorage.getItem("diensteFortlaufend");if(gespeicherte){const p=JSON.parse(gespeicherte);datenAlle=p.datenAlle||[];historieA=p.historieA||{};ziehungsDatum=p.ziehungsDatum||"";gruppeOst=p.gruppeOst||gruppeOst;gruppeWest=p.gruppeWest||gruppeWest;renderGroups();anzeigen(datenAlle);aktualisiereJahrliste();if(ziehungsDatum)document.getElementById("timestamp").textContent="Zuletzt gezogen am: "+ziehungsDatum;}};
+</script>
+</body>
+</html>
